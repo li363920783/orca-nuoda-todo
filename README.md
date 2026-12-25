@@ -4,7 +4,8 @@
 需求 / 任务 / 缺陷：筛选、读 Markdown 详情与评论、打开附件，并一键跳到诺达网页对应任务。
 
 - **列表**：按负责人（默认「我」= 当前令牌用户）取指派的工作项，可按项目、只看未完成筛选；按更新时间倒序
-- **筛选**：类型（需求 / 任务 / 缺陷）、状态、优先级、标题关键字，全部叠加
+  - 每项是一张卡片（类型图标 + 多行标题 + 类型/优先级徽章 + 编号 + 负责人/更新时间），按状态分组（未完成状态在前，已完成/已拒绝在最后）
+- **筛选**：类型（需求 / 任务 / 缺陷）、状态、优先级、标题关键字，全部叠加；筛选时显示统计并可一键清除
 - **插件内详情**：状态、优先级、负责人、创建人、所属系统、项目、时间、Markdown 正文、评论（Markdown 渲染）
 - **附件**：列出附件名、大小、上传人、上传时间；点「打开附件」用系统浏览器/默认应用打开下载链接
 - **跳转**：详情页「在诺达打开」打开 `https://plane.ynzykj.com/<workspace>/browse/<编号>/`
@@ -20,13 +21,13 @@
 直接按 tag 安装（桌面版 Orca 终端）：
 
 ```bash
-orca plugin install li363920783/orca-nuoda-todo@v0.1.0
+orca plugin install li363920783/orca-nuoda-todo@v0.1.1
 ```
 
 它是 `trusted-worker` 插件，**首次安装会返回 `approval_required`（退出码 3）**，并给出审批指纹。按提示带指纹重跑一次：
 
 ```bash
-orca plugin install li363920783/orca-nuoda-todo@v0.1.0 --approve <fingerprint>
+orca plugin install li363920783/orca-nuoda-todo@v0.1.1 --approve <fingerprint>
 ```
 
 也可以在 Orca 桌面版插件市场（Settings → Plugins）里找到「诺达待办」点安装，按弹窗确认权限（点一次「允许」）。
@@ -145,7 +146,7 @@ REST 对比（同令牌，`X-Api-Key: plane_api_…`）：
 orca plugin types .   # 生成 .orca/types 类型（.orca/ 已 gitignore）
 tsc -p .              # 类型检查（需全局 TypeScript）
 orca plugin test .    # 面板 + worker 单测（已关轮询定时器与外部 orca CLI）
-orca plugin check .   # 无头渲染面板（首次无令牌状态），打印元素树
+orca plugin check .   # 无头渲染面板（default=首次无令牌态；list=带数据列表），打印元素树
 orca plugin validate . # 校验 manifest / 权限 / 贡献
 ```
 

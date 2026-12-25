@@ -206,7 +206,7 @@ test('opens a work item in-panel: Markdown, attachments, comments, and jump link
   const host = readyHost()
   const view = await mount(panel, { host })
 
-  await view.press({ text: /【H5三端优化】三端优化/ })
+  await view.press({ type: 'ListItem', text: /【H5三端优化】三端优化/ })
   await view.settled()
   assert.equal(view.findAll({ type: 'ListItem' }).length, 0)
 
@@ -237,6 +237,10 @@ test('opens a work item in-panel: Markdown, attachments, comments, and jump link
 
   await view.press({ text: /返回列表/ })
   assert.equal(view.findAll({ type: 'ListItem' }).length, 4)
+  assert.equal(
+    view.find({ type: 'ListItem', text: /【H5三端优化】三端优化/ })?.props['current'],
+    true
+  )
 
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
@@ -258,7 +262,7 @@ test('shows a callout when the host refuses to open a link', async () => {
   })
   const view = await mount(panel, { host })
 
-  await view.press({ text: /【H5三端优化】三端优化/ })
+  await view.press({ type: 'ListItem', text: /【H5三端优化】三端优化/ })
   await view.settled()
   await view.press({ text: '在诺达打开' })
 
@@ -291,7 +295,7 @@ test('refreshes a stale attachment link before opening it', async () => {
   })
   const view = await mount(panel, { host })
 
-  await view.press({ text: /【H5三端优化】三端优化/ })
+  await view.press({ type: 'ListItem', text: /【H5三端优化】三端优化/ })
   await view.settled()
   await view.press({ text: '打开附件' })
 
@@ -371,7 +375,7 @@ test('shows a detail error from the worker inside the detail view', async () => 
   })
   const view = await mount(panel, { host })
 
-  await view.press({ text: /【H5三端优化】三端优化/ })
+  await view.press({ type: 'ListItem', text: /【H5三端优化】三端优化/ })
   await view.settled()
 
   assert.ok(view.find({ text: /读取详情失败/ }))
@@ -423,11 +427,41 @@ test('refreshes on nuoda.changed unless a detail is open', async () => {
   // The refresh wins: the header shows the count the worker just answered with.
   assert.ok(view.find({ text: /未完成 3 条/ }))
 
-  await view.press({ text: /【H5三端优化】三端优化/ })
+  await view.press({ type: 'ListItem', text: /【H5三端优化】三端优化/ })
   const before = lists
   await view.post('nuoda.changed', { fetchedAt: Date.now(), openCount: 9 })
   assert.equal(lists, before)
   assert.ok(view.find({ text: /未完成 9 条/ }))
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('groups rows by state with open states first and closed last', async () => {
+  const view = await mount(panel, { host: readyHost() })
+
+  const stateBadges = view
+    .findAll({ type: 'Badge' })
+    .map((badge) => badge.text)
+    .filter((text) => ['进行中', '待处理', '已完成'].includes(text))
+  assert.deepEqual(stateBadges, ['进行中', '待处理', '已完成'])
+
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('shows the filtered count and clears filters', async () => {
+  const view = await mount(panel, { host: readyHost() })
+
+  await view.select({ label: '类型' }, '缺陷')
+  assert.ok(view.find({ text: /筛选后 1 \/ 4 条/ }))
+  assert.equal(view.findAll({ type: 'ListItem' }).length, 1)
+
+  await view.press({ text: '清除筛选' })
+  assert.equal(view.findAll({ type: 'ListItem' }).length, 4)
+  assert.equal(view.find({ text: /筛选后/ }), null)
 
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])

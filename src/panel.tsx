@@ -2,9 +2,9 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
-  Card,
   Collapsible,
   EmptyState,
   Grid,
@@ -20,11 +20,13 @@ import {
   Row,
   Select,
   set,
+  Skeleton,
   Spinner,
   Stack,
   Switch,
   Text,
   host,
+  type IconName,
   type PanelContext,
   type Tone
 } from 'orca'
@@ -48,9 +50,14 @@ type DetailState =
   | { phase: 'error'; item: NuodaItem; message: string }
 
 type Filters = { type: string; state: string; priority: string; keyword: string }
+type ItemGroup = { state: string; items: NuodaItem[] }
 
 /** Presigned attachment links are valid for 30 minutes; refresh the detail before that. */
 const ATTACHMENT_REFRESH_MS = 25 * 60 * 1000
+
+/** Open states come first, in workflow order; closed states go last. Others keep arrival order. */
+const OPEN_STATE_ORDER = ['进行中', '待处理', '测试中', '产品体验']
+const CLOSED_STATES = new Set(['已完成', '已拒绝'])
 
 const state = atom<ListState>({ phase: 'loading' })
 const config = atom({
@@ -65,6 +72,7 @@ const busy = atom(false)
 const configOpen = atom(false)
 const filters = atom<Filters>({ type: 'all', state: 'all', priority: 'all', keyword: '' })
 const detail = atom<DetailState | null>(null)
+const lastViewed = atom('')
 const detailSeq = atom(0)
 const live = atom<{ fetchedAt: number; openCount: number } | null>(null)
 const actionError = atom('')
@@ -135,6 +143,7 @@ function stillShowing(item: NuodaItem, seq: number): boolean {
 async function openDetail(item: NuodaItem): Promise<void> {
   const seq = nextDetailSeq()
   set(actionError, '')
+  set(lastViewed, item.id)
   set(detail, { phase: 'loading', item })
   try {
     const result = await plugin.request('nuoda.detail', { id: item.id })
@@ -233,6 +242,12 @@ function typeTone(type: string): Tone {
   return 'neutral'
 }
 
+function typeIcon(type: string): IconName {
+  if (type === '缺陷') return 'bug'
+  if (type === '需求') return 'flag'
+  return 'check'
+}
+
 function stateTone(stateValue: string): Tone {
   if (stateValue === '已完成') return 'success'
   if (stateValue === '进行中' || stateValue === '测试中' || stateValue === '产品体验') return 'warning'
@@ -241,6 +256,12 @@ function stateTone(stateValue: string): Tone {
 
 function priorityTone(priority: string): Tone {
   if (priority === '紧急' || priority === '高') return 'warning'
+  return 'neutral'
+}
+
+function openCountTone(openCount: number): Tone {
+  if (openCount > 0) return 'warning'
+  if (openCount === 0) return 'success'
   return 'neutral'
 }
 
@@ -278,6 +299,45 @@ function visibleItems(result: NuodaListResult): NuodaItem[] {
   })
 }
 
+function stateRank(stateValue: string): number {
+  if (CLOSED_STATES.has(stateValue)) return 100
+  const index = OPEN_STATE_ORDER.indexOf(stateValue)
+  return index >= 0 ? index : OPEN_STATE_ORDER.length
+}
+
+/** Groups rows by state, keeping the server's order inside each group. */
+function groupItems(items: NuodaItem[]): ItemGroup[] {
+  const groups = new Map<string, NuodaItem[]>()
+  const firstSeen = new Map<string, number>()
+  for (const item of items) {
+    if (!groups.has(item.state)) {
+      firstSeen.set(item.state, groups.size)
+      groups.set(item.state, [])
+    }
+    groups.get(item.state)?.push(item)
+  }
+  return [...groups.entries()]
+    .map(([stateValue, grouped]) => ({ state: stateValue, items: grouped }))
+    .sort(
+      (left, right) =>
+        stateRank(left.state) - stateRank(right.state) ||
+        (firstSeen.get(left.state) ?? 0) - (firstSeen.get(right.state) ?? 0)
+    )
+}
+
+function hasActiveFilters(value: Filters): boolean {
+  return (
+    value.type !== 'all' ||
+    value.state !== 'all' ||
+    value.priority !== 'all' ||
+    value.keyword.trim() !== ''
+  )
+}
+
+function clearFilters(): void {
+  set(filters, { type: 'all', state: 'all', priority: 'all', keyword: '' })
+}
+
 function DetailView(): OrcaNode {
   const current = read(detail)
   if (current === null) return null
@@ -286,11 +346,20 @@ function DetailView(): OrcaNode {
 
   return (
     <Stack gap="md">
-      <Button variant="ghost" onPress={closeDetail}>
-        ← 返回列表
-      </Button>
+      <Row justify="between" align="center" gap="sm">
+        <Button variant="ghost" size="sm" onPress={closeDetail}>
+          ← 返回列表
+        </Button>
+      </Row>
 
-      {current.phase === 'loading' ? <Spinner label="正在读取详情…" /> : null}
+      {current.phase === 'loading' ? (
+        <Stack gap="sm">
+          <Spinner label="正在读取详情…" />
+          <Box border background="card" radius="lg" padding="md">
+            <Skeleton lines={4} label="详情加载中" />
+          </Box>
+        </Stack>
+      ) : null}
 
       {current.phase === 'error' ? (
         <Callout tone="danger" title="读取详情失败">
@@ -306,47 +375,92 @@ function DetailView(): OrcaNode {
 
       {ready ? (
         <Stack gap="md">
-          <Heading level={3}>{ready.title}</Heading>
-          <Row gap="xs" wrap align="center">
-            <Badge tone={typeTone(ready.type)}>{ready.type || '工作项'}</Badge>
-            <Badge tone={stateTone(ready.state)}>{ready.state}</Badge>
-            {ready.priority ? <Badge tone="neutral">{ready.priority}</Badge> : null}
-            {ready.system ? <Badge tone="neutral">{ready.system}</Badge> : null}
+          <Stack gap="sm">
+            <Heading level={1}>{ready.title}</Heading>
+            <Row gap="xs" wrap align="center">
+              <Badge tone={typeTone(ready.type)}>{ready.type || '工作项'}</Badge>
+              <Badge tone={stateTone(ready.state)}>{ready.state}</Badge>
+              {ready.priority && ready.priority !== '无' ? (
+                <Badge tone={priorityTone(ready.priority)}>{ready.priority}</Badge>
+              ) : null}
+              {ready.system ? <Badge tone="neutral">{ready.system}</Badge> : null}
+            </Row>
+          </Stack>
+
+          <Row gap="sm" wrap align="center">
+            <Button
+              variant="solid"
+              tone="accent"
+              icon="open-external"
+              onPress={() => void openExternal(ready.link)}
+            >
+              在诺达打开
+            </Button>
+            <Button variant="outline" icon="refresh" onPress={() => void refreshDetail()}>
+              刷新详情
+            </Button>
           </Row>
-          <KeyValue
-            items={[
-              {
-                label: '编号',
-                value: ready.shortId ? `${ready.id}（${ready.shortId}）` : ready.id
-              },
-              { label: '负责人', value: ready.assignees.length > 0 ? ready.assignees.join('、') : '-' },
-              { label: '创建人', value: ready.creator || '-' },
-              { label: '项目', value: ready.project || '-' },
-              { label: '所属系统', value: ready.system || '-' },
-              { label: '创建时间', value: ready.created || '-' },
-              { label: '更新时间', value: ready.updated || '-' }
-            ]}
-          />
-          <Markdown content={ready.description || '（无描述）'} />
+
+          <Box border background="card" radius="lg" padding="md">
+            <KeyValue
+              label="工作项信息"
+              items={[
+                {
+                  label: '编号',
+                  value: ready.shortId ? `${ready.id}（${ready.shortId}）` : ready.id
+                },
+                { label: '负责人', value: ready.assignees.length > 0 ? ready.assignees.join('、') : '-' },
+                { label: '创建人', value: ready.creator || '-' },
+                { label: '项目', value: ready.project || '-' },
+                { label: '所属系统', value: ready.system || '-' },
+                { label: '创建时间', value: ready.created || '-' },
+                { label: '更新时间', value: ready.updated || '-' }
+              ]}
+            />
+          </Box>
+
+          <Stack gap="sm">
+            <Text weight="semibold" size="sm">
+              描述
+            </Text>
+            <Box border background="card" radius="lg" padding="md">
+              <Markdown content={ready.description || '（无描述）'} />
+            </Box>
+          </Stack>
 
           {ready.attachments.length > 0 ? (
             <Stack gap="sm">
-              <Text weight="semibold">{`附件 ${ready.attachments.length}`}</Text>
+              <Text weight="semibold" size="sm">{`附件 ${ready.attachments.length}`}</Text>
               {ready.attachments.map((attachment) => (
-                <Card
+                <Box
                   key={attachment.id || attachment.name}
-                  title={attachment.name}
-                  description={attachmentMeta(attachment)}
+                  direction="row"
+                  align="center"
+                  gap="sm"
+                  border
+                  background="card"
+                  radius="lg"
+                  padding="sm"
                 >
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    icon="open-external"
-                    onPress={() => void openAttachment(ready, attachment)}
-                  >
-                    打开附件
-                  </Button>
-                </Card>
+                  <Box direction="column" gap="xs" grow>
+                    <Text size="sm" weight="medium">
+                      {attachment.name}
+                    </Text>
+                    <Text muted size="xs">
+                      {attachmentMeta(attachment)}
+                    </Text>
+                  </Box>
+                  <Box shrink={false}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      icon="open-external"
+                      onPress={() => void openAttachment(ready, attachment)}
+                    >
+                      打开附件
+                    </Button>
+                  </Box>
+                </Box>
               ))}
               <Text muted size="xs">
                 附件下载链接 30 分钟内有效；过期后点「刷新详情」再打开。
@@ -356,31 +470,30 @@ function DetailView(): OrcaNode {
 
           {ready.comments.length > 0 ? (
             <Stack gap="sm">
-              <Text weight="semibold">{`评论 ${ready.commentCount || ready.comments.length}`}</Text>
+              <Text weight="semibold" size="sm">{`评论 ${ready.commentCount || ready.comments.length}`}</Text>
               {ready.comments.map((comment, index) => (
-                <Card
+                <Box
                   key={comment.id || `${comment.created}:${index}`}
-                  title={comment.author}
-                  description={comment.created}
+                  direction="column"
+                  gap="sm"
+                  border
+                  background="card"
+                  radius="lg"
+                  padding="sm"
                 >
+                  <Row justify="between" align="center" gap="sm" wrap>
+                    <Text size="sm" weight="semibold">
+                      {comment.author}
+                    </Text>
+                    <Text muted size="xs">
+                      {comment.created}
+                    </Text>
+                  </Row>
                   <Markdown content={comment.content} />
-                </Card>
+                </Box>
               ))}
             </Stack>
           ) : null}
-
-          <Row gap="sm" wrap align="center">
-            <Button
-              variant="outline"
-              icon="open-external"
-              onPress={() => void openExternal(ready.link)}
-            >
-              在诺达打开
-            </Button>
-            <Button variant="ghost" icon="refresh" onPress={() => void refreshDetail()}>
-              刷新详情
-            </Button>
-          </Row>
 
           <Text muted size="xs">
             {`最近读取 ${new Date(ready.fetchedAt).toLocaleTimeString()}`}
@@ -397,31 +510,39 @@ export default function Panel() {
   const working = read(busy)
   const currentFilters = read(filters)
   const liveState = read(live)
+  const lastViewedId = read(lastViewed)
   const result = view.phase === 'ready' ? view.result : null
   const items = result?.items ?? []
   const shown = result ? visibleItems(result) : []
   const stateLabels = [...new Set(items.map((item) => item.state))]
+  const groups = groupItems(shown)
+  const filtering = hasActiveFilters(currentFilters)
 
   return (
     <Stack gap="md">
-      <Row justify="between" align="start">
-        <Stack gap="none">
-          <Heading level={2}>诺达待办</Heading>
-          <Text muted size="xs">
-            {result
-              ? `${result.project || '全部项目'} · ${result.owner}`
-              : '按诺达负责人筛选（需求 / 任务 / 缺陷）'}
-          </Text>
-          {liveState ? (
+      <Row justify="between" align="start" gap="sm">
+        <Stack gap="xs">
+          <Heading level={1}>诺达待办</Heading>
+          <Row gap="xs" wrap align="center">
             <Text muted size="xs">
-              {liveState.openCount >= 0 ? `未完成 ${liveState.openCount} 条` : '未完成 — 条（计数读取失败）'}
+              {result
+                ? `${result.project || '全部项目'} · ${result.owner}`
+                : '按诺达负责人筛选（需求 / 任务 / 缺陷）'}
             </Text>
-          ) : null}
+            {liveState ? (
+              <Badge tone={openCountTone(liveState.openCount)}>
+                {liveState.openCount >= 0
+                  ? `未完成 ${liveState.openCount} 条`
+                  : '未完成 — 条（计数读取失败）'}
+              </Badge>
+            ) : null}
+          </Row>
         </Stack>
         <IconButton
           icon="refresh"
           label="刷新"
-          variant="ghost"
+          tooltip="刷新"
+          variant="outline"
           disabled={view.phase === 'loading'}
           onPress={() => void refresh()}
         />
@@ -437,7 +558,16 @@ export default function Panel() {
         <DetailView />
       ) : (
         <Stack gap="md">
-          {view.phase === 'loading' ? <Spinner label="正在读取诺达…" /> : null}
+          {view.phase === 'loading' ? (
+            <Stack gap="sm">
+              <Spinner label="正在读取诺达…" />
+              {[0, 1, 2].map((slot) => (
+                <Box key={slot} border background="card" radius="lg" padding="md">
+                  <Skeleton lines={2} label="加载待办" />
+                </Box>
+              ))}
+            </Stack>
+          ) : null}
 
           {view.phase === 'error' ? (
             <Callout tone="danger" title="读取失败">
@@ -492,41 +622,51 @@ export default function Panel() {
 
           {result?.ok && items.length > 0 ? (
             <Stack gap="sm">
-              <Grid columns={3}>
-                <Select
-                  label="类型"
-                  value={currentFilters.type}
-                  options={[
-                    { value: 'all', label: '全部' },
-                    { value: '需求', label: '需求' },
-                    { value: '任务', label: '任务' },
-                    { value: '缺陷', label: '缺陷' }
-                  ]}
-                  onChange={(value) => set(filters, { ...read(filters), type: value })}
+              <Box direction="column" gap="sm" padding="sm" border background="muted" radius="lg">
+                <Input
+                  label="关键字"
+                  placeholder="搜索标题…"
+                  type="search"
+                  value={currentFilters.keyword}
+                  onChange={(value) => set(filters, { ...read(filters), keyword: value })}
                 />
-                <Select
-                  label="状态"
-                  value={currentFilters.state}
-                  options={[
-                    { value: 'all', label: '全部' },
-                    ...stateLabels.map((label) => ({ value: label, label }))
-                  ]}
-                  onChange={(value) => set(filters, { ...read(filters), state: value })}
-                />
-                <Select
-                  label="优先级"
-                  value={currentFilters.priority}
-                  options={PRIORITY_FILTERS}
-                  onChange={(value) => set(filters, { ...read(filters), priority: value })}
-                />
-              </Grid>
-              <Input
-                label="关键字"
-                placeholder="标题包含…"
-                type="search"
-                value={currentFilters.keyword}
-                onChange={(value) => set(filters, { ...read(filters), keyword: value })}
-              />
+                <Grid columns={3} gap="sm">
+                  <Select
+                    label="类型"
+                    value={currentFilters.type}
+                    options={[
+                      { value: 'all', label: '全部' },
+                      { value: '需求', label: '需求' },
+                      { value: '任务', label: '任务' },
+                      { value: '缺陷', label: '缺陷' }
+                    ]}
+                    onChange={(value) => set(filters, { ...read(filters), type: value })}
+                  />
+                  <Select
+                    label="状态"
+                    value={currentFilters.state}
+                    options={[
+                      { value: 'all', label: '全部' },
+                      ...stateLabels.map((label) => ({ value: label, label }))
+                    ]}
+                    onChange={(value) => set(filters, { ...read(filters), state: value })}
+                  />
+                  <Select
+                    label="优先级"
+                    value={currentFilters.priority}
+                    options={PRIORITY_FILTERS}
+                    onChange={(value) => set(filters, { ...read(filters), priority: value })}
+                  />
+                </Grid>
+              </Box>
+              {filtering ? (
+                <Row justify="between" align="center" gap="sm">
+                  <Text muted size="xs">{`筛选后 ${shown.length} / ${items.length} 条`}</Text>
+                  <Button size="sm" variant="ghost" icon="close" onPress={clearFilters}>
+                    清除筛选
+                  </Button>
+                </Row>
+              ) : null}
             </Stack>
           ) : null}
 
@@ -543,31 +683,55 @@ export default function Panel() {
               icon="filter"
               title="没有匹配的待办"
               description="调整类型、状态、优先级或关键字筛选。"
-            />
+            >
+              <Button variant="outline" size="sm" onPress={clearFilters}>
+                清除筛选
+              </Button>
+            </EmptyState>
           ) : null}
 
           {result?.ok && shown.length > 0 ? (
-            <List label="诺达待办">
-              {shown.map((item) => (
-                <ListItem
-                  key={item.id}
-                  icon={item.type === '缺陷' ? 'bug' : item.type === '需求' ? 'flag' : 'check'}
-                  title={item.title}
-                  onPress={() => void openDetail(item)}
-                >
-                  <Row gap="xs" wrap align="center">
-                    <Badge tone={typeTone(item.type)}>{item.type || '工作项'}</Badge>
-                    <Badge tone={stateTone(item.state)}>{item.state}</Badge>
-                    {item.priority && item.priority !== '无' ? (
-                      <Badge tone={priorityTone(item.priority)}>{item.priority}</Badge>
-                    ) : null}
-                    <Text muted size="xs">
-                      {`${item.id} · ${item.assignees.join('、') || '未指派'} · ${item.updated}`}
-                    </Text>
+            <Stack gap="lg">
+              {groups.map((group) => (
+                <Stack key={group.state} gap="sm">
+                  <Row justify="between" align="center" gap="sm">
+                    <Row gap="xs" align="center">
+                      <Badge tone={stateTone(group.state)}>{group.state}</Badge>
+                      <Text muted size="xs">{`${group.items.length} 条`}</Text>
+                    </Row>
                   </Row>
-                </ListItem>
+                  {group.items.map((item) => (
+                    <Box key={item.id} border background="card" radius="lg" padding="none">
+                      <List label={item.title}>
+                        <ListItem
+                          icon={typeIcon(item.type)}
+                          current={item.id === lastViewedId}
+                          onPress={() => void openDetail(item)}
+                        >
+                          <Stack gap="xs">
+                            <Text size="sm" weight="medium">
+                              {item.title}
+                            </Text>
+                            <Row gap="xs" wrap align="center">
+                              <Badge tone={typeTone(item.type)}>{item.type || '工作项'}</Badge>
+                              {item.priority && item.priority !== '无' ? (
+                                <Badge tone={priorityTone(item.priority)}>{item.priority}</Badge>
+                              ) : null}
+                              <Text muted size="xs">
+                                {item.id}
+                              </Text>
+                            </Row>
+                            <Text muted size="xs">
+                              {`${item.assignees.join('、') || '未指派'} · ${item.updated}`}
+                            </Text>
+                          </Stack>
+                        </ListItem>
+                      </List>
+                    </Box>
+                  ))}
+                </Stack>
               ))}
-            </List>
+            </Stack>
           ) : null}
 
           {result?.ok ? (

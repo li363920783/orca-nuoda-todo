@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "nuoda-todo",
   "name": "诺达待办",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在 Orca 右栏只读查看诺达（Plane）上指派给你的需求/任务/缺陷：筛选、读 Markdown 详情与评论、打开附件，并一键跳到诺达网页。Read-only view of Nuoda (Plane) work items assigned to you in Orca's right sidebar: filter, read Markdown details and comments, open attachments, and jump to the Nuoda web page.",
   "engines": {
     "orca": ">=1.4.248"
