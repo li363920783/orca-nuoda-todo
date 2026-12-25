@@ -1,0 +1,112 @@
+{
+  "manifestVersion": 2,
+  "id": "nuoda-todo",
+  "name": "诺达待办",
+  "version": "0.1.0",
+  "description": "在 Orca 右栏只读查看诺达（Plane）上指派给你的需求/任务/缺陷：筛选、读 Markdown 详情与评论、打开附件，并一键跳到诺达网页。Read-only view of Nuoda (Plane) work items assigned to you in Orca's right sidebar: filter, read Markdown details and comments, open attachments, and jump to the Nuoda web page.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "nuoda",
+        "title": "诺达待办",
+        "icon": "flag",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "nuoda-pending",
+        "icon": "flag",
+        "text": "诺达",
+        "tone": "neutral",
+        "tooltip": "诺达待办",
+        "command": "nuoda.open"
+      }
+    ],
+    "commands": [
+      {
+        "id": "nuoda.open",
+        "title": "诺达待办：打开面板"
+      }
+    ],
+    "settings": [
+      {
+        "key": "planeBase",
+        "title": "Plane 基地址",
+        "type": "string",
+        "default": "https://plane.ynzykj.com",
+        "placeholder": "https://plane.ynzykj.com",
+        "description": "诺达（Plane）服务的访问地址；MCP 端点固定为 <基地址>/mcp"
+      },
+      {
+        "key": "workspaceSlug",
+        "title": "Workspace slug",
+        "type": "string",
+        "default": "yinuo",
+        "placeholder": "yinuo",
+        "description": "诺达网页地址里的工作空间标识（如 .../yinuo/browse/SF-1584/ 里的 yinuo），用于兜底拼接网页链接"
+      },
+      {
+        "key": "project",
+        "title": "项目（可空 = 全部项目）",
+        "type": "string",
+        "placeholder": "随访 或 SF",
+        "description": "项目名或标识，如「随访」或「SF」；留空则不限项目"
+      },
+      {
+        "key": "owner",
+        "title": "负责人",
+        "type": "string",
+        "default": "我",
+        "description": "负责人姓名；「我」表示当前令牌用户，留空也按「我」处理"
+      },
+      {
+        "key": "onlyOpen",
+        "title": "只显示未完成",
+        "type": "boolean",
+        "default": true,
+        "description": "只看没完成的（不含已完成、已拒绝）；关掉后列表包含全部状态，但状态栏计数仍只算未完成"
+      },
+      {
+        "key": "limit",
+        "title": "最多条数",
+        "type": "integer",
+        "default": 100,
+        "minimum": 1,
+        "maximum": 200
+      },
+      {
+        "key": "pollMinutes",
+        "title": "状态栏轮询间隔（分钟）",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 60
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "Morin Li",
+    "url": "https://github.com/li363920783"
+  },
+  "repository": "https://github.com/li363920783/orca-nuoda-todo"
+}
